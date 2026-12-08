@@ -1,0 +1,9 @@
+_deps/
+outputs/
+__pycache__/
+*.pyc
+.venv/
+.idea/
+.vscode/
+*.log
+*.tmp

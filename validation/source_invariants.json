@@ -1,0 +1,21 @@
+{
+  "unchanged_environment_method_count": 71,
+  "required_numerical_methods_unchanged": [
+    "_load_joint_rep_network",
+    "_joint_rep_distance_to_score",
+    "_reward_joint_rep_score",
+    "_compute_torques",
+    "compute_observations",
+    "compute_termination_observations"
+  ],
+  "configuration_invariants": {
+    "legged_robot_config.py": {
+      "unchanged_shared_literal_settings": 181,
+      "removed_inactive_style_settings": 0
+    },
+    "a1_config.py": {
+      "unchanged_shared_literal_settings": 86,
+      "removed_inactive_style_settings": 9
+    }
+  }
+}

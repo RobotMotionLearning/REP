@@ -1,0 +1,105 @@
+{
+  "format_version": 1,
+  "anchors": [
+    0.0,
+    8.072116543189622e-06,
+    1.6110524484247435e-05,
+    2.423533169348957e-05,
+    3.243438186473213e-05
+  ],
+  "anchor_scores": [
+    1.0,
+    0.5,
+    0.0,
+    -0.5,
+    -1.0
+  ],
+  "expert_distance_anchor": 0.0,
+  "expert_anchor_definition": "fixed_ideal_predictor_target_mse",
+  "group_statistics": {
+    "1_legs": {
+      "count": 383232,
+      "minimum": 3.4287521089026995e-07,
+      "q10": 4.300078035157639e-06,
+      "q25": 5.872659471606312e-06,
+      "median": 8.072116543189622e-06,
+      "q75": 1.084287509911519e-05,
+      "q90": 1.3921848949394193e-05,
+      "maximum": 6.302537804003805e-05,
+      "mean": 8.708147026576767e-06,
+      "std": 3.94505398576168e-06
+    },
+    "2_legs": {
+      "count": 574848,
+      "minimum": 1.465093646402238e-06,
+      "q10": 9.571447844791693e-06,
+      "q25": 1.2335148312558886e-05,
+      "median": 1.6110524484247435e-05,
+      "q75": 2.074142821584246e-05,
+      "q90": 2.582367778813932e-05,
+      "maximum": 7.05549682606943e-05,
+      "mean": 1.708251152474542e-05,
+      "std": 6.614180954666883e-06
+    },
+    "3_legs": {
+      "count": 383232,
+      "minimum": 2.7998414680041606e-06,
+      "q10": 1.498249293945264e-05,
+      "q25": 1.8918375644716434e-05,
+      "median": 2.423533169348957e-05,
+      "q75": 3.070834918617038e-05,
+      "q90": 3.77791584469378e-05,
+      "maximum": 0.00011413963511586189,
+      "mean": 2.5551178335208623e-05,
+      "std": 9.250742637661474e-06
+    },
+    "4_legs": {
+      "count": 95808,
+      "minimum": 5.607588263956131e-06,
+      "q10": 2.050931470876094e-05,
+      "q25": 2.558243340899935e-05,
+      "median": 3.243438186473213e-05,
+      "q75": 4.073071522725513e-05,
+      "q90": 4.971241869498045e-05,
+      "maximum": 0.00013317418051883578,
+      "mean": 3.407118678034376e-05,
+      "std": 1.1854448143820097e-05
+    }
+  },
+  "perturbation_error": 0.1,
+  "perturbation_definition": "independent_per_frame_per_feature_random_sign_times_error",
+  "leg_combination_sampling": "exhaustive_all_combinations_per_window",
+  "score_function": "piecewise_linear_with_last_segment_tail",
+  "minimum_score": -20.0,
+  "maximum_score": 1.0,
+  "input_dim": 120,
+  "window_size": 5,
+  "frame_dim": 24,
+  "window_layout": "oldest_to_newest_flattened",
+  "state_fields": [
+    "absolute_dof_pos",
+    "scaled_dof_vel"
+  ],
+  "dof_velocity_scale": 0.05,
+  "joint_order": [
+    "FR_hip_joint",
+    "FR_thigh_joint",
+    "FR_calf_joint",
+    "FL_hip_joint",
+    "FL_thigh_joint",
+    "FL_calf_joint",
+    "RR_hip_joint",
+    "RR_thigh_joint",
+    "RR_calf_joint",
+    "RL_hip_joint",
+    "RL_thigh_joint",
+    "RL_calf_joint"
+  ],
+  "dataset_dir": "data/trot",
+  "dataset_file_count": 48,
+  "sample_count": 95808,
+  "target_checkpoint": "models/rep/rep_target_network.pt",
+  "predictor_checkpoint": "models/rep/rep_predictor_network.pt",
+  "rep_seed": 1,
+  "calibration_seed": 1
+}

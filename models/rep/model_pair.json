@@ -1,0 +1,8 @@
+{
+  "network_sha256": {
+    "target": "6e936f952e4cbd9d3c729e3893907bea9c4f0decc1229794dd25cb6c950de230",
+    "predictor": "6d968c90f1d82dd71683d0a65dac11f96f6b5d89b59f3f6841adbfc43fdfdbd7"
+  },
+  "calibration_sha256": "eef66db19df3b14e8ae92900e7cbb75bd2aed08c7ec47ff33e45eba771dfbf1e",
+  "provenance": "Hashes bind the normalized release files; historical calibration did not record network hashes."
+}

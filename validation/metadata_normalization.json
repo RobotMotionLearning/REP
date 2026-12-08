@@ -1,0 +1,14 @@
+{
+  "rep_predictor_network.pt": {
+    "all_numerical_values_preserved": true,
+    "sha256": "6d968c90f1d82dd71683d0a65dac11f96f6b5d89b59f3f6841adbfc43fdfdbd7"
+  },
+  "rep_score_calibration.pt": {
+    "all_numerical_values_preserved": true,
+    "sha256": "eef66db19df3b14e8ae92900e7cbb75bd2aed08c7ec47ff33e45eba771dfbf1e"
+  },
+  "rep_target_network.pt": {
+    "all_numerical_values_preserved": true,
+    "sha256": "6e936f952e4cbd9d3c729e3893907bea9c4f0decc1229794dd25cb6c950de230"
+  }
+}
