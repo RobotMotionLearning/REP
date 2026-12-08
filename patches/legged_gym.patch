@@ -260,7 +260,7 @@ index f5257c8..d4b6571 100644
  
      def step(self, actions):
 diff --git a/legged_gym/envs/base/legged_robot.py b/legged_gym/envs/base/legged_robot.py
-index 90806a1..50997bd 100644
+index 90806a1..0af1cf7 100644
 --- a/legged_gym/envs/base/legged_robot.py
 +++ b/legged_gym/envs/base/legged_robot.py
 @@ -1,6 +1,6 @@
@@ -636,19 +636,23 @@ index 90806a1..50997bd 100644
 -        self.obs_buf = torch.cat((  self.base_lin_vel * self.obs_scales.lin_vel,
 +        """Update actor history and privileged critic observations."""
 +        proprio_obs = torch.cat((   self.commands[:, :3] * self.commands_scale,
-+                                    self.base_ang_vel  * self.obs_scales.ang_vel,
-+                                    self.projected_gravity,
-+                                    (self.dof_pos - self.default_dof_pos) * self.obs_scales.dof_pos,
-+                                    self.dof_vel * self.obs_scales.dof_vel,
-+                                    self.actions
-+                                    ),dim=-1)
+                                     self.base_ang_vel  * self.obs_scales.ang_vel,
+                                     self.projected_gravity,
+-                                    self.commands[:, :3] * self.commands_scale,
+                                     (self.dof_pos - self.default_dof_pos) * self.obs_scales.dof_pos,
+                                     self.dof_vel * self.obs_scales.dof_vel,
+                                     self.actions
+                                     ),dim=-1)
+-        # add perceptive inputs if not blind
 +
 +        if self.add_noise:
 +            proprio_obs += (2 * torch.rand_like(proprio_obs) - 1) * self.noise_scale_vec[0:(9 + 3 * self.num_actions)]
 +
 +        heights = torch.zeros(self.num_envs, self.num_terrain_scan_obs, device=self.device)
-+        if self.cfg.terrain.measure_heights:
-+            heights = torch.clip(self.root_states[:, 2].unsqueeze(1) - 0.5 - self.measured_heights, -1, 1.) * self.obs_scales.height_measurements
+         if self.cfg.terrain.measure_heights:
+             heights = torch.clip(self.root_states[:, 2].unsqueeze(1) - 0.5 - self.measured_heights, -1, 1.) * self.obs_scales.height_measurements
+-            self.obs_buf = torch.cat((self.obs_buf, heights), dim=-1)
+-        # add noise if needed
 +            if heights.shape[1] != self.num_terrain_scan_obs:
 +                raise ValueError(
 +                    f"Terrain scan size mismatch: got {heights.shape[1]}, "
@@ -675,23 +679,20 @@ index 90806a1..50997bd 100644
 +
 +    def get_current_obs(self):
 +        current_obs = torch.cat((   self.commands[:, :3] * self.commands_scale,
-                                     self.base_ang_vel  * self.obs_scales.ang_vel,
-                                     self.projected_gravity,
--                                    self.commands[:, :3] * self.commands_scale,
-                                     (self.dof_pos - self.default_dof_pos) * self.obs_scales.dof_pos,
-                                     self.dof_vel * self.obs_scales.dof_vel,
-                                     self.actions
-                                     ),dim=-1)
--        # add perceptive inputs if not blind
++                                    self.base_ang_vel  * self.obs_scales.ang_vel,
++                                    self.projected_gravity,
++                                    (self.dof_pos - self.default_dof_pos) * self.obs_scales.dof_pos,
++                                    self.dof_vel * self.obs_scales.dof_vel,
++                                    self.actions
++                                    ),dim=-1)
 +
-+        if self.add_noise:
+         if self.add_noise:
+-            self.obs_buf += (2 * torch.rand_like(self.obs_buf) - 1) * self.noise_scale_vec
 +            current_obs += (2 * torch.rand_like(current_obs) - 1) * self.noise_scale_vec[0:(9 + 3 * self.num_actions)]
 +
 +        current_obs = torch.cat((current_obs, self.base_lin_vel * self.obs_scales.lin_vel, self.disturbance[:, 0, :]), dim=-1)
-         if self.cfg.terrain.measure_heights:
-             heights = torch.clip(self.root_states[:, 2].unsqueeze(1) - 0.5 - self.measured_heights, -1, 1.) * self.obs_scales.height_measurements
--            self.obs_buf = torch.cat((self.obs_buf, heights), dim=-1)
--        # add noise if needed
++        if self.cfg.terrain.measure_heights:
++            heights = torch.clip(self.root_states[:, 2].unsqueeze(1) - 0.5 - self.measured_heights, -1, 1.) * self.obs_scales.height_measurements
 +            heights += (2 * torch.rand_like(heights) - 1) * self.noise_scale_vec[
 +                (9 + 3 * self.num_actions):
 +                (9 + 3 * self.num_actions + self.num_terrain_scan_obs)
@@ -710,8 +711,7 @@ index 90806a1..50997bd 100644
 +                                    self.actions
 +                                    ),dim=-1)
 +
-         if self.add_noise:
--            self.obs_buf += (2 * torch.rand_like(self.obs_buf) - 1) * self.noise_scale_vec
++        if self.add_noise:
 +            current_obs += (2 * torch.rand_like(current_obs) - 1) * self.noise_scale_vec[0:(9 + 3 * self.num_actions)]
 +
 +        current_obs = torch.cat((current_obs, self.base_lin_vel * self.obs_scales.lin_vel, self.disturbance[:, 0, :]), dim=-1)
@@ -931,25 +931,17 @@ index 90806a1..50997bd 100644
          return torch.clip(torques, -self.torque_limits, self.torque_limits)
  
      def _reset_dofs(self, env_ids):
-@@ -382,7 +638,16 @@ class LeggedRobot(BaseTask):
+@@ -382,7 +638,9 @@ class LeggedRobot(BaseTask):
          Args:
              env_ids (List[int]): Environemnt ids
          """
--        self.dof_pos[env_ids] = self.default_dof_pos * torch_rand_float(0.5, 1.5, (len(env_ids), self.num_dof), device=self.device)
 +
-+        if getattr(self.cfg.env, "evaluation_reset", False):
-+            joint_range = self.cfg.env.evaluation_joint_scale_range
-+            self.dof_pos[env_ids] = self.default_dof_pos * torch_rand_float(
-+                joint_range[0], joint_range[1],
-+                (len(env_ids), self.num_dof), device=self.device
-+            )
-+        else:
-+            self.dof_pos[env_ids] = self.default_dof_pos * torch_rand_float(0.5, 1.5, (len(env_ids), self.num_dof), device=self.device)
+         self.dof_pos[env_ids] = self.default_dof_pos * torch_rand_float(0.5, 1.5, (len(env_ids), self.num_dof), device=self.device)
 +
          self.dof_vel[env_ids] = 0.
  
          env_ids_int32 = env_ids.to(dtype=torch.int32)
-@@ -396,61 +661,95 @@ class LeggedRobot(BaseTask):
+@@ -396,61 +654,81 @@ class LeggedRobot(BaseTask):
          Args:
              env_ids (List[int]): Environemnt ids
          """
@@ -961,28 +953,14 @@ index 90806a1..50997bd 100644
              self.root_states[env_ids, :3] += self.env_origins[env_ids]
 -            self.root_states[env_ids, :2] += torch_rand_float(-1., 1., (len(env_ids), 2), device=self.device) # xy position within 1m of the center
 +
-+            if getattr(self.cfg.env, "evaluation_reset", False):
-+                spawn_range = float(self.cfg.env.evaluation_spawn_xy_range)
-+                self.root_states[env_ids, :2] += torch_rand_float(
-+                    -spawn_range, spawn_range,
-+                    (len(env_ids), 2), device=self.device
-+                )
-+            else:
-+                self.root_states[env_ids, :2] += torch_rand_float(-1., 1., (len(env_ids), 2), device=self.device)
++            self.root_states[env_ids, :2] += torch_rand_float(-1., 1., (len(env_ids), 2), device=self.device)
          else:
              self.root_states[env_ids] = self.base_init_state
              self.root_states[env_ids, :3] += self.env_origins[env_ids]
 -        # base velocities
 -        self.root_states[env_ids, 7:13] = torch_rand_float(-0.5, 0.5, (len(env_ids), 6), device=self.device) # [7:10]: lin vel, [10:13]: ang vel
 +
-+        if getattr(self.cfg.env, "evaluation_reset", False):
-+            velocity_range = float(self.cfg.env.evaluation_velocity_range)
-+            self.root_states[env_ids, 7:13] = torch_rand_float(
-+                -velocity_range, velocity_range,
-+                (len(env_ids), 6), device=self.device
-+            )
-+        else:
-+            self.root_states[env_ids, 7:13] = torch_rand_float(-0.5, 0.5, (len(env_ids), 6), device=self.device)
++        self.root_states[env_ids, 7:13] = torch_rand_float(-0.5, 0.5, (len(env_ids), 6), device=self.device)
          env_ids_int32 = env_ids.to(dtype=torch.int32)
          self.gym.set_actor_root_state_tensor_indexed(self.sim,
                                                       gymtorch.unwrap_tensor(self.root_states),
@@ -1063,7 +1041,7 @@ index 90806a1..50997bd 100644
  
      def _get_noise_scale_vec(self, cfg):
          """ Sets a vector used to scale the noise added to the observations.
-@@ -462,43 +761,61 @@ class LeggedRobot(BaseTask):
+@@ -462,43 +740,61 @@ class LeggedRobot(BaseTask):
          Returns:
              [torch.Tensor]: Vector of scales used to multiply a uniform distribution in [-1, 1]
          """
@@ -1137,7 +1115,7 @@ index 90806a1..50997bd 100644
          self.common_step_counter = 0
          self.extras = {}
          self.noise_scale_vec = self._get_noise_scale_vec(self.cfg)
-@@ -509,26 +826,36 @@ class LeggedRobot(BaseTask):
+@@ -509,26 +805,36 @@ class LeggedRobot(BaseTask):
          self.d_gains = torch.zeros(self.num_actions, dtype=torch.float, device=self.device, requires_grad=False)
          self.actions = torch.zeros(self.num_envs, self.num_actions, dtype=torch.float, device=self.device, requires_grad=False)
          self.last_actions = torch.zeros(self.num_envs, self.num_actions, dtype=torch.float, device=self.device, requires_grad=False)
@@ -1178,7 +1156,7 @@ index 90806a1..50997bd 100644
              for dof_name in self.cfg.control.stiffness.keys():
                  if dof_name in name:
                      self.p_gains[i] = self.cfg.control.stiffness[dof_name]
-@@ -541,18 +868,277 @@ class LeggedRobot(BaseTask):
+@@ -541,18 +847,277 @@ class LeggedRobot(BaseTask):
                      print(f"PD gain of joint {name} were not defined, setting them to zero")
          self.default_dof_pos = self.default_dof_pos.unsqueeze(0)
  
@@ -1459,7 +1437,7 @@ index 90806a1..50997bd 100644
          self.reward_functions = []
          self.reward_names = []
          for name, scale in self.reward_scales.items():
-@@ -562,7 +1148,6 @@ class LeggedRobot(BaseTask):
+@@ -562,7 +1127,6 @@ class LeggedRobot(BaseTask):
              name = '_reward_' + name
              self.reward_functions.append(getattr(self, name))
  
@@ -1467,7 +1445,7 @@ index 90806a1..50997bd 100644
          self.episode_sums = {name: torch.zeros(self.num_envs, dtype=torch.float, device=self.device, requires_grad=False)
                               for name in self.reward_scales.keys()}
  
-@@ -575,7 +1160,7 @@ class LeggedRobot(BaseTask):
+@@ -575,7 +1139,7 @@ class LeggedRobot(BaseTask):
          plane_params.dynamic_friction = self.cfg.terrain.dynamic_friction
          plane_params.restitution = self.cfg.terrain.restitution
          self.gym.add_ground(self.sim, plane_params)
@@ -1476,7 +1454,7 @@ index 90806a1..50997bd 100644
      def _create_heightfield(self):
          """ Adds a heightfield terrain to the simulation, sets parameters based on the cfg.
          """
-@@ -584,8 +1169,8 @@ class LeggedRobot(BaseTask):
+@@ -584,8 +1148,8 @@ class LeggedRobot(BaseTask):
          hf_params.row_scale = self.terrain.cfg.horizontal_scale
          hf_params.vertical_scale = self.terrain.cfg.vertical_scale
          hf_params.nbRows = self.terrain.tot_cols
@@ -1487,7 +1465,7 @@ index 90806a1..50997bd 100644
          hf_params.transform.p.y = -self.terrain.cfg.border_size
          hf_params.transform.p.z = 0.0
          hf_params.static_friction = self.cfg.terrain.static_friction
-@@ -593,6 +1178,7 @@ class LeggedRobot(BaseTask):
+@@ -593,6 +1157,7 @@ class LeggedRobot(BaseTask):
          hf_params.restitution = self.cfg.terrain.restitution
  
          self.gym.add_heightfield(self.sim, self.terrain.heightsamples, hf_params)
@@ -1495,7 +1473,7 @@ index 90806a1..50997bd 100644
          self.height_samples = torch.tensor(self.terrain.heightsamples).view(self.terrain.tot_rows, self.terrain.tot_cols).to(self.device)
  
      def _create_trimesh(self):
-@@ -602,20 +1188,23 @@ class LeggedRobot(BaseTask):
+@@ -602,20 +1167,23 @@ class LeggedRobot(BaseTask):
          tm_params.nb_vertices = self.terrain.vertices.shape[0]
          tm_params.nb_triangles = self.terrain.triangles.shape[0]
  
@@ -1522,7 +1500,7 @@ index 90806a1..50997bd 100644
                  2.2 calls DOF and Rigid shape properties callbacks,
                  2.3 create actor with these properties and add them to the env
               3. Store indices of different bodies of the robot
-@@ -645,12 +1234,12 @@ class LeggedRobot(BaseTask):
+@@ -645,12 +1213,12 @@ class LeggedRobot(BaseTask):
          dof_props_asset = self.gym.get_asset_dof_properties(robot_asset)
          rigid_shape_props_asset = self.gym.get_asset_rigid_shape_properties(robot_asset)
  
@@ -1536,7 +1514,7 @@ index 90806a1..50997bd 100644
          penalized_contact_names = []
          for name in self.cfg.asset.penalize_contacts_on:
              penalized_contact_names.extend([s for s in body_names if name in s])
-@@ -658,6 +1247,8 @@ class LeggedRobot(BaseTask):
+@@ -658,6 +1226,8 @@ class LeggedRobot(BaseTask):
          for name in self.cfg.asset.terminate_after_contacts_on:
              termination_contact_names.extend([s for s in body_names if name in s])
  
@@ -1545,7 +1523,7 @@ index 90806a1..50997bd 100644
          base_init_state_list = self.cfg.init_state.pos + self.cfg.init_state.rot + self.cfg.init_state.lin_vel + self.cfg.init_state.ang_vel
          self.base_init_state = to_torch(base_init_state_list, device=self.device, requires_grad=False)
          start_pose = gymapi.Transform()
-@@ -668,19 +1259,32 @@ class LeggedRobot(BaseTask):
+@@ -668,19 +1238,32 @@ class LeggedRobot(BaseTask):
          env_upper = gymapi.Vec3(0., 0., 0.)
          self.actor_handles = []
          self.envs = []
@@ -1580,7 +1558,7 @@ index 90806a1..50997bd 100644
              body_props = self._process_rigid_body_props(body_props, i)
              self.gym.set_actor_rigid_body_properties(env_handle, actor_handle, body_props, recomputeInertia=True)
              self.envs.append(env_handle)
-@@ -690,6 +1294,14 @@ class LeggedRobot(BaseTask):
+@@ -690,6 +1273,14 @@ class LeggedRobot(BaseTask):
          for i in range(len(feet_names)):
              self.feet_indices[i] = self.gym.find_actor_rigid_body_handle(self.envs[0], self.actor_handles[0], feet_names[i])
  
@@ -1595,7 +1573,7 @@ index 90806a1..50997bd 100644
          self.penalised_contact_indices = torch.zeros(len(penalized_contact_names), dtype=torch.long, device=self.device, requires_grad=False)
          for i in range(len(penalized_contact_names)):
              self.penalised_contact_indices[i] = self.gym.find_actor_rigid_body_handle(self.envs[0], self.actor_handles[0], penalized_contact_names[i])
-@@ -699,27 +1311,41 @@ class LeggedRobot(BaseTask):
+@@ -699,27 +1290,41 @@ class LeggedRobot(BaseTask):
              self.termination_contact_indices[i] = self.gym.find_actor_rigid_body_handle(self.envs[0], self.actor_handles[0], termination_contact_names[i])
  
      def _get_env_origins(self):
@@ -1650,7 +1628,7 @@ index 90806a1..50997bd 100644
              spacing = self.cfg.env.env_spacing
              self.env_origins[:, 0] = spacing * xx.flatten()[:self.num_envs]
              self.env_origins[:, 1] = spacing * yy.flatten()[:self.num_envs]
-@@ -741,12 +1367,12 @@ class LeggedRobot(BaseTask):
+@@ -741,12 +1346,12 @@ class LeggedRobot(BaseTask):
          """ Draws visualizations for dubugging (slows down simulation a lot).
              Default behaviour: draws height measurement points
          """
@@ -1666,7 +1644,7 @@ index 90806a1..50997bd 100644
          for i in range(self.num_envs):
              base_pos = (self.root_states[i, :3]).cpu().numpy()
              heights = self.measured_heights[i].cpu().numpy()
-@@ -756,7 +1382,7 @@ class LeggedRobot(BaseTask):
+@@ -756,7 +1361,7 @@ class LeggedRobot(BaseTask):
                  y = height_points[j, 1] + base_pos[1]
                  z = heights[j]
                  sphere_pose = gymapi.Transform(gymapi.Vec3(x, y, z), r=None)
@@ -1675,7 +1653,7 @@ index 90806a1..50997bd 100644
  
      def _init_height_points(self):
          """ Returns points at which the height measurments are sampled (in base frame)
-@@ -766,7 +1392,7 @@ class LeggedRobot(BaseTask):
+@@ -766,7 +1371,7 @@ class LeggedRobot(BaseTask):
          """
          y = torch.tensor(self.cfg.terrain.measured_points_y, device=self.device, requires_grad=False)
          x = torch.tensor(self.cfg.terrain.measured_points_x, device=self.device, requires_grad=False)
@@ -1684,7 +1662,7 @@ index 90806a1..50997bd 100644
  
          self.num_height_points = grid_x.numel()
          points = torch.zeros(self.num_envs, self.num_height_points, 3, device=self.device, requires_grad=False)
-@@ -774,6 +1400,22 @@ class LeggedRobot(BaseTask):
+@@ -774,6 +1379,22 @@ class LeggedRobot(BaseTask):
          points[:, :, 1] = grid_y.flatten()
          return points
  
@@ -1707,7 +1685,7 @@ index 90806a1..50997bd 100644
      def _get_heights(self, env_ids=None):
          """ Samples heights of the terrain at required points around each robot.
              The points are offset by the base's position and rotated by the base's yaw
-@@ -812,95 +1454,549 @@ class LeggedRobot(BaseTask):
+@@ -812,95 +1433,549 @@ class LeggedRobot(BaseTask):
  
          return heights.view(self.num_envs, -1) * self.terrain.cfg.vertical_scale
  
@@ -3050,506 +3028,6 @@ index 0000000..1427a1e
 +
 +if __name__ == "__main__":
 +    calibrate(parse_args())
-diff --git a/legged_gym/scripts/play.py b/legged_gym/scripts/play.py
-index 749a8e6..c5e033c 100644
---- a/legged_gym/scripts/play.py
-+++ b/legged_gym/scripts/play.py
-@@ -1,6 +1,6 @@
- # SPDX-FileCopyrightText: Copyright (c) 2021 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
- # SPDX-License-Identifier: BSD-3-Clause
--# 
-+#
- # Redistribution and use in source and binary forms, with or without
- # modification, are permitted provided that the following conditions are met:
- #
-@@ -28,94 +28,410 @@
- #
- # Copyright (c) 2021 ETH Zurich, Nikita Rudin
- 
--from legged_gym import LEGGED_GYM_ROOT_DIR
--import os
-+import argparse
-+import csv
-+import hashlib
-+import json
-+from datetime import datetime
-+from pathlib import Path
-+import sys
-+from types import MethodType
- 
- import isaacgym
-+from legged_gym import LEGGED_GYM_ROOT_DIR
- from legged_gym.envs import *
--from legged_gym.utils import  get_args, export_policy_as_jit, task_registry, Logger
--
--import numpy as np
-+from legged_gym.utils import get_args, task_registry
-+from legged_gym.utils.helpers import class_to_dict
-+from legged_gym.utils.rep_release import release_root
- import torch
- 
-+DEFAULT_NUM_ENVS = 1000
-+TRIALS_PER_TERRAIN = 5_000
-+EPISODE_LENGTH_S = 20.0
-+APPROACH_LENGTH_M = 0.8
-+GOAL_CLEARANCE_M = 0.5
-+POLICY_MODEL_PATH = None
-+EVALUATION_TERRAINS = (
-+    {
-+        "name": "stairs_up_8",
-+        "terrain_type": "stairs_up",
-+        "num_steps": 8,
-+        "step_height_m": 0.15,
-+        "step_width_m": 0.30,
-+        "top_platform_length_m": 15.0,
-+    },
-+    {
-+        "name": "single_step_up",
-+        "terrain_type": "single_step_up",
-+        "num_steps": 1,
-+        "step_height_m": 0.17,
-+        "step_width_m": 0.0,
-+        "top_platform_length_m": 15.0,
-+    },
-+)
-+COMMAND_RANGES = {
-+    "lin_vel_x": [0.6],
-+    "lin_vel_y": [0.0],
-+    "ang_vel_yaw": [0.0],
-+}
- 
--def play(args):
--    env_cfg, train_cfg = task_registry.get_cfgs(name=args.task)
--    # override some parameters for testing
--    env_cfg.env.num_envs = min(env_cfg.env.num_envs, 50)
--    env_cfg.terrain.num_rows = 5
--    env_cfg.terrain.num_cols = 5
-+def get_evaluation_args():
-+    """Parse play.py-only options before Isaac Gym parses its arguments."""
-+    parser = argparse.ArgumentParser(add_help=False)
-+    parser.add_argument(
-+        "--terrain",
-+        default="step",
-+        choices=("stairs", "step", "stairs_up_8", "single_step_up"),
-+        help="terrain to evaluate (default: step)",
-+    )
-+    parser.add_argument("--model", type=Path, required=True, help="PPO checkpoint to evaluate")
-+    parser.add_argument("--trials", type=int, default=TRIALS_PER_TERRAIN)
-+    parser.add_argument("--episode-seconds", type=float, default=EPISODE_LENGTH_S)
-+    parser.add_argument("--output-dir", type=Path, default=None)
-+    parser.add_argument("--viewer-screenshot", type=Path, default=None)
-+    evaluation_args, remaining = parser.parse_known_args()
-+    if evaluation_args.trials < 1 or evaluation_args.episode_seconds <= 0:
-+        parser.error("--trials and --episode-seconds must be positive")
-+    global POLICY_MODEL_PATH
-+    POLICY_MODEL_PATH = evaluation_args.model.expanduser().resolve()
-+    sys.argv = [sys.argv[0]] + remaining
-+    aliases = {
-+        "stairs": "stairs_up_8",
-+        "step": "single_step_up",
-+    }
-+    evaluation_args.terrain = aliases.get(evaluation_args.terrain, evaluation_args.terrain)
-+    return evaluation_args
-+
-+@torch.no_grad()
-+def _sample_commands(env, env_ids):
-+    """Sample the configured discrete test commands for selected environments."""
-+    if env_ids.numel() == 0:
-+        return
-+
-+    for command_index, command_name in enumerate(COMMAND_RANGES):
-+        candidates = torch.tensor(
-+            COMMAND_RANGES[command_name],
-+            device=env.device,
-+            dtype=env.commands.dtype,
-+        )
-+        indices = torch.randint(
-+            0, len(candidates), (env_ids.numel(),), device=env.device
-+        )
-+        env.commands[env_ids, command_index] = candidates[indices]
-+
-+def _command_env_range(values):
-+    """Convert discrete candidates to the range required by reset sampling."""
-+    return [min(values), max(values)]
-+
-+@torch.no_grad()
-+def _sync_commands_to_observations(env, obs, env_ids):
-+    """Update the newest policy observation after replacing test commands."""
-+    if env_ids.numel() > 0:
-+        obs[env_ids, :3] = env.commands[env_ids, :3] * env.commands_scale
-+
-+def _joint_csv_header(dof_names):
-+    """Build a descriptive header for the 12-DoF trajectory CSV."""
-+    return (
-+        ["terrain", "trial", "trial_step", "total_step", "sim_time_s", "trial_end"]
-+        + [f"{name}_pos_rad" for name in dof_names]
-+        + [f"{name}_vel_rad_s" for name in dof_names]
-+        + [f"{name}_torque_Nm" for name in dof_names]
-+    )
-+
-+def _joint_csv_row(env, terrain_name, trial, trial_step, total_step, trial_end):
-+    """Read position, velocity and applied torque for the first environment."""
-+    joint_pos = env.dof_pos[0].detach().cpu().tolist()
-+    joint_vel = env.dof_vel[0].detach().cpu().tolist()
-+    joint_torque = env.torques[0].detach().cpu().tolist()
-+    return [
-+        terrain_name, trial, trial_step, total_step, total_step * env.dt,
-+        int(trial_end), *joint_pos, *joint_vel, *joint_torque
-+    ]
-+
-+def _configure_evaluation(env_cfg, terrain_spec):
-+    env_cfg.env.num_envs = DEFAULT_NUM_ENVS
-+    env_cfg.env.episode_length_s = EPISODE_LENGTH_S
-+    env_cfg.env.evaluation_reset = True
-+    env_cfg.env.evaluation_spawn_xy_range = 0.1
-+    env_cfg.env.evaluation_velocity_range = 0.1
-+    env_cfg.env.evaluation_joint_scale_range = [0.95, 1.05]
-+
-+    env_cfg.terrain.mesh_type = "trimesh"
-     env_cfg.terrain.curriculum = False
-+    env_cfg.terrain.selected = False
-+    env_cfg.terrain.measure_heights = True
-+    env_cfg.terrain.num_rows = 1
-+    env_cfg.terrain.num_cols = 1
-+    course_length = (
-+        terrain_spec["num_steps"] * terrain_spec["step_width_m"]
-+        if terrain_spec["terrain_type"] == "stairs_up" else 0.0
-+    )
-+
-+    env_cfg.terrain.terrain_length = 2.0 * (
-+        APPROACH_LENGTH_M
-+        + course_length
-+        + terrain_spec["top_platform_length_m"]
-+    )
-+    env_cfg.terrain.terrain_width = 30.0
-+    env_cfg.terrain.max_init_terrain_level = 1
-+    env_cfg.terrain.evaluation_terrain = terrain_spec["terrain_type"]
-+    env_cfg.terrain.evaluation_num_steps = terrain_spec["num_steps"]
-+    env_cfg.terrain.evaluation_step_height = terrain_spec["step_height_m"]
-+    env_cfg.terrain.evaluation_step_width = terrain_spec["step_width_m"]
-+    env_cfg.terrain.evaluation_approach_length = APPROACH_LENGTH_M
-+
-     env_cfg.noise.add_noise = False
--    env_cfg.domain_rand.randomize_friction = False
--    env_cfg.domain_rand.push_robots = False
-+    for option in (
-+        "randomize_payload_mass", "randomize_com_displacement",
-+        "randomize_link_mass", "randomize_friction", "randomize_restitution",
-+        "randomize_motor_strength", "randomize_kp", "randomize_kd",
-+        "randomize_initial_joint_pos", "push_robots", "disturbance", "delay",
-+    ):
-+        if hasattr(env_cfg.domain_rand, option):
-+            setattr(env_cfg.domain_rand, option, False)
-+
-+    env_cfg.commands.curriculum = False
-+    env_cfg.commands.heading_command = False
-+    env_cfg.commands.resampling_time = EPISODE_LENGTH_S
-+    env_cfg.commands.ranges.lin_vel_x = _command_env_range(COMMAND_RANGES["lin_vel_x"])
-+    env_cfg.commands.ranges.lin_vel_y = _command_env_range(COMMAND_RANGES["lin_vel_y"])
-+    env_cfg.commands.ranges.ang_vel_yaw = _command_env_range(COMMAND_RANGES["ang_vel_yaw"])
-+
-+def _reset_trial(env):
-+    """Reset all evaluation robots and clear policy observation history."""
-+    env.obs_buf.zero_()
-+    if env.privileged_obs_buf is not None:
-+        env.privileged_obs_buf.zero_()
-+    obs, _ = env.reset()
-+    env.episode_length_buf.zero_()
-+    env_ids = torch.arange(env.num_envs, device=env.device)
-+    _sample_commands(env, env_ids)
-+    _sync_commands_to_observations(env, obs, env_ids)
-+    return obs
-+
-+def _install_evaluation_hooks(env):
-+    """Run episodes to timeout and preserve their terminal positions."""
-+    original_reset_idx = env.reset_idx
-+    env._evaluation_terminal_root_states = torch.zeros_like(env.root_states)
-+
-+    def timeout_only_check_termination(self):
-+
-+        self.time_out_buf = self.episode_length_buf > self.max_episode_length
-+        self.reset_buf = self.time_out_buf.clone()
-+
-+    def reset_idx_with_terminal_capture(self, env_ids):
-+        if env_ids.numel() > 0:
-+            self._evaluation_terminal_root_states[env_ids] = self.root_states[env_ids]
-+        return original_reset_idx(env_ids)
-+
-+    env.check_termination = MethodType(timeout_only_check_termination, env)
-+    env.reset_idx = MethodType(reset_idx_with_terminal_capture, env)
-+
-+def _destroy_environment(env):
-+    if env.viewer is not None:
-+        env.gym.destroy_viewer(env.viewer)
-+        env.viewer = None
-+    env.gym.destroy_sim(env.sim)
- 
--    # prepare environment
-+def _run_terrain(args, terrain_spec, output_dir, result_writer, result_file):
-+    env_cfg, train_cfg = task_registry.get_cfgs(name=args.task)
-+    _configure_evaluation(env_cfg, terrain_spec)
-     env, _ = task_registry.make_env(name=args.task, args=args, env_cfg=env_cfg)
--    obs = env.get_observations()
--    # load policy
--    train_cfg.runner.resume = True
--    ppo_runner, train_cfg = task_registry.make_alg_runner(env=env, name=args.task, args=args, train_cfg=train_cfg)
--    policy = ppo_runner.get_inference_policy(device=env.device)
--    
--    # export policy as a jit module (used to run it from C++)
--    if EXPORT_POLICY:
--        path = os.path.join(LEGGED_GYM_ROOT_DIR, 'logs', train_cfg.runner.experiment_name, 'exported', 'policies')
--        export_policy_as_jit(ppo_runner.alg.actor_critic, path)
--        print('Exported policy as jit script to: ', path)
--
--    logger = Logger(env.dt)
--    robot_index = 0 # which robot is used for logging
--    joint_index = 1 # which joint is used for logging
--    stop_state_log = 100 # number of steps before plotting states
--    stop_rew_log = env.max_episode_length + 1 # number of steps before print average episode rewards
--    camera_position = np.array(env_cfg.viewer.pos, dtype=np.float64)
--    camera_vel = np.array([1., 1., 0.])
--    camera_direction = np.array(env_cfg.viewer.lookat) - np.array(env_cfg.viewer.pos)
--    img_idx = 0
--
--    for i in range(10*int(env.max_episode_length)):
--        actions = policy(obs.detach())
--        obs, _, rews, dones, infos = env.step(actions.detach())
--        if RECORD_FRAMES:
--            if i % 2:
--                filename = os.path.join(LEGGED_GYM_ROOT_DIR, 'logs', train_cfg.runner.experiment_name, 'exported', 'frames', f"{img_idx}.png")
--                env.gym.write_viewer_image_to_file(env.viewer, filename)
--                img_idx += 1 
--        if MOVE_CAMERA:
--            camera_position += camera_vel * env.dt
--            env.set_camera(camera_position, camera_position + camera_direction)
--
--        if i < stop_state_log:
--            logger.log_states(
--                {
--                    'dof_pos_target': actions[robot_index, joint_index].item() * env.cfg.control.action_scale,
--                    'dof_pos': env.dof_pos[robot_index, joint_index].item(),
--                    'dof_vel': env.dof_vel[robot_index, joint_index].item(),
--                    'dof_torque': env.torques[robot_index, joint_index].item(),
--                    'command_x': env.commands[robot_index, 0].item(),
--                    'command_y': env.commands[robot_index, 1].item(),
--                    'command_yaw': env.commands[robot_index, 2].item(),
--                    'base_vel_x': env.base_lin_vel[robot_index, 0].item(),
--                    'base_vel_y': env.base_lin_vel[robot_index, 1].item(),
--                    'base_vel_z': env.base_lin_vel[robot_index, 2].item(),
--                    'base_vel_yaw': env.base_ang_vel[robot_index, 2].item(),
--                    'contact_forces_z': env.contact_forces[robot_index, env.feet_indices, 2].cpu().numpy()
--                }
-+    env.debug_viz = False
-+
-+    try:
-+
-+        train_cfg.runner.resume = False
-+        args.resume = False
-+        ppo_runner, _ = task_registry.make_alg_runner(
-+            env=env, name=args.task, args=args, train_cfg=train_cfg, log_root=None
-+        )
-+        ppo_runner.load(str(POLICY_MODEL_PATH), load_optimizer=False)
-+        print(f"Loaded REP policy from: {POLICY_MODEL_PATH}")
-+        policy = ppo_runner.get_inference_policy(device=env.device)
-+        record = {"checkpoint": str(POLICY_MODEL_PATH),
-+                  "checkpoint_sha256": hashlib.sha256(POLICY_MODEL_PATH.read_bytes()).hexdigest(),
-+                  "args": vars(args), "environment": class_to_dict(env.cfg),
-+                  "training": class_to_dict(train_cfg), "terrain": terrain_spec,
-+                  "trials": TRIALS_PER_TERRAIN, "episode_seconds": EPISODE_LENGTH_S,
-+                  "command_ranges": COMMAND_RANGES,
-+                  "success_definition": "maximum_forward_progress_crossed_goal_before_timeout",
-+                  "termination": "timeout_only; no fall termination"}
-+        (output_dir / "evaluation_config.json").write_text(json.dumps(record, indent=2, default=str), encoding="utf-8")
-+        if env.num_dof != 12:
-+            raise ValueError(
-+                f"Expected a 12-DoF robot, but the environment has {env.num_dof} DoFs"
-             )
--        elif i==stop_state_log:
--            logger.plot_states()
--        if  0 < i < stop_rew_log:
--            if infos["episode"]:
--                num_episodes = torch.sum(env.reset_buf).item()
--                if num_episodes>0:
--                    logger.log_rewards(infos["episode"], num_episodes)
--        elif i==stop_rew_log:
--            logger.print_rewards()
-+
-+        _install_evaluation_hooks(env)
-+        episode_steps = max(1, int(round(EPISODE_LENGTH_S / env.dt)))
-+
-+        env.max_episode_length = episode_steps - 1
-+        env.max_episode_length_s = EPISODE_LENGTH_S
-+
-+        course_length = (
-+            terrain_spec["num_steps"] * terrain_spec["step_width_m"]
-+            if terrain_spec["terrain_type"] == "stairs_up" else 0.0
-+        )
-+        goal_x = APPROACH_LENGTH_M + course_length + GOAL_CLEARANCE_M
-+        trajectory_path = output_dir / f"{terrain_spec['name']}_joint_trajectory.csv"
-+        successes = 0
-+        failures = 0
-+        total_step = 0
-+        obs = _reset_trial(env)
-+        if env.viewer is not None:
-+            robot_position = env.root_states[0, :3].detach().cpu()
-+            env.set_camera((robot_position + torch.tensor([3.0, -3.0, 2.0])).tolist(),
-+                           robot_position.tolist())
-+        episode_start_x = env.root_states[:, 0].clone()
-+        max_forward_progress = torch.zeros(env.num_envs, device=env.device)
-+        trial_step = 0
-+
-+        with trajectory_path.open("w", newline="", encoding="utf-8") as csv_file:
-+            trajectory_writer = csv.writer(csv_file)
-+            trajectory_writer.writerow(_joint_csv_header(env.dof_names))
-+
-+            while successes + failures < TRIALS_PER_TERRAIN:
-+                trial_step += 1
-+                total_step += 1
-+                actions = policy(obs.detach())
-+                obs, _, _, _, _, terminated_ids, _ = env.step(actions.detach())
-+                if total_step == 50 and getattr(args, "viewer_screenshot", None):
-+                    if env.viewer is None:
-+                        raise ValueError("--viewer-screenshot requires a visible viewer")
-+                    args.viewer_screenshot.parent.mkdir(parents=True, exist_ok=True)
-+                    env.gym.write_viewer_image_to_file(env.viewer, str(args.viewer_screenshot))
-+                _sample_commands(
-+                    env, torch.arange(env.num_envs, device=env.device)
-+                )
-+                _sync_commands_to_observations(
-+                    env, obs, torch.arange(env.num_envs, device=env.device)
-+                )
-+
-+                current_progress = env.root_states[:, 0] - episode_start_x
-+                max_forward_progress = torch.maximum(
-+                    max_forward_progress, current_progress
-+                )
-+                env0_ended = bool((terminated_ids == 0).any().item())
-+                trajectory_writer.writerow(_joint_csv_row(
-+                    env, terrain_spec["name"], successes + failures + 1,
-+                    trial_step, total_step, env0_ended
-+                ))
-+
-+                if terminated_ids.numel() == 0:
-+                    continue
-+
-+                terminal_progress = (
-+                    env._evaluation_terminal_root_states[terminated_ids, 0]
-+                    - episode_start_x[terminated_ids]
-+                )
-+                max_forward_progress[terminated_ids] = torch.maximum(
-+                    max_forward_progress[terminated_ids], terminal_progress
-+                )
-+
-+                episode_passed = max_forward_progress[terminated_ids] >= goal_x
-+
-+                remaining = TRIALS_PER_TERRAIN - successes - failures
-+                take = min(remaining, terminated_ids.numel())
-+                accepted_ids = terminated_ids[:take]
-+                accepted_passed = episode_passed[:take]
-+                first_trial = successes + failures + 1
-+
-+                for offset in range(take):
-+                    passed = bool(accepted_passed[offset].item())
-+                    progress = float(
-+                        max_forward_progress[accepted_ids[offset]].item()
-+                    )
-+                    result_writer.writerow([
-+                        terrain_spec["name"], first_trial + offset,
-+                        int(passed),
-+                        "success" if passed else "insufficient_progress",
-+                        trial_step, trial_step * env.dt, progress
-+                    ])
-+
-+                batch_successes = int(accepted_passed.sum().item())
-+                successes += batch_successes
-+                failures += take - batch_successes
-+                completed = successes + failures
-+                rate = 100.0 * successes / completed
-+                print(
-+                    f"[{terrain_spec['name']}] {completed}/{TRIALS_PER_TERRAIN}, "
-+                    f"success rate: {rate:.2f}%"
-+                )
-+                csv_file.flush()
-+                result_file.flush()
-+
-+                episode_start_x[terminated_ids] = env.root_states[terminated_ids, 0]
-+                max_forward_progress[terminated_ids] = 0.0
-+                trial_step = 0
-+
-+        return {
-+            "terrain": terrain_spec["name"],
-+            "parallel_envs": env.num_envs,
-+            "trials": TRIALS_PER_TERRAIN,
-+            "successes": successes,
-+            "failures": failures,
-+            "success_rate": successes / TRIALS_PER_TERRAIN,
-+            "success_rate_percent": 100.0 * successes / TRIALS_PER_TERRAIN,
-+            "trajectory_csv": str(trajectory_path),
-+        }
-+    finally:
-+        _destroy_environment(env)
-+
-+def play(args, options):
-+    global TRIALS_PER_TERRAIN, EPISODE_LENGTH_S
-+    terrain_name = options.terrain
-+    args.viewer_screenshot = options.viewer_screenshot
-+    TRIALS_PER_TERRAIN = options.trials
-+    EPISODE_LENGTH_S = options.episode_seconds
-+    if args.seed is None:
-+        args.seed = 3
-+
-+    if args.num_envs is None:
-+        args.num_envs = DEFAULT_NUM_ENVS
-+    if args.num_envs < 1:
-+        raise ValueError("--num_envs must be at least 1")
-+    if not POLICY_MODEL_PATH.is_file():
-+        raise FileNotFoundError(f"REP policy model does not exist: {POLICY_MODEL_PATH}")
-+    trajectory_dir = options.output_dir or (release_root() / "outputs" / "terrain_evaluation")
-+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-+    output_dir = trajectory_dir / f"{args.task}_{terrain_name}_{timestamp}"
-+    output_dir.mkdir(parents=True, exist_ok=False)
-+    results_path = output_dir / "trial_results.csv"
-+    summaries = []
-+
-+    with results_path.open("w", newline="", encoding="utf-8") as result_file:
-+        result_writer = csv.writer(result_file)
-+        result_writer.writerow([
-+            "terrain", "trial", "success", "outcome", "steps",
-+            "duration_s", "max_forward_progress_m"
-+        ])
-+        terrain_spec = next(
-+            spec for spec in EVALUATION_TERRAINS
-+            if spec["name"] == terrain_name
-+        )
-+        summaries.append(_run_terrain(
-+            args, terrain_spec, output_dir, result_writer, result_file
-+        ))
-+
-+    summary_path = output_dir / "summary.csv"
-+    with summary_path.open("w", newline="", encoding="utf-8") as summary_file:
-+        writer = csv.DictWriter(summary_file, fieldnames=summaries[0].keys())
-+        writer.writeheader()
-+        writer.writerows(summaries)
-+
-+    print("\n=== Final success-rate results ===")
-+    for summary in summaries:
-+        print(
-+            f"{summary['terrain']}: "
-+            f"passed={summary['successes']}/{summary['trials']}, "
-+            f"failed={summary['failures']}, "
-+            f"success_rate={summary['success_rate_percent']:.2f}%"
-+        )
-+    print(f"Per-trial results saved to: {results_path}")
-+    print(f"Success-rate summary saved to: {summary_path}")
- 
- if __name__ == '__main__':
--    EXPORT_POLICY = True
--    RECORD_FRAMES = False
--    MOVE_CAMERA = False
-+    options = get_evaluation_args()
-     args = get_args()
--    play(args)
-+    play(args, options)
 diff --git a/legged_gym/scripts/train.py b/legged_gym/scripts/train.py
 index f685e5c..62940d4 100644
 --- a/legged_gym/scripts/train.py
@@ -4358,7 +3836,7 @@ index 3a897af..5dca87d 100644
 \ No newline at end of file
 +task_registry = TaskRegistry()
 diff --git a/legged_gym/utils/terrain.py b/legged_gym/utils/terrain.py
-index b869a29..fdcfb9b 100644
+index b869a29..789bd22 100644
 --- a/legged_gym/utils/terrain.py
 +++ b/legged_gym/utils/terrain.py
 @@ -1,6 +1,6 @@
@@ -4369,14 +3847,7 @@ index b869a29..fdcfb9b 100644
  # Redistribution and use in source and binary forms, with or without
  # modification, are permitted provided that the following conditions are met:
  #
-@@ -58,30 +58,82 @@ class Terrain:
-         self.tot_rows = int(cfg.num_rows * self.length_per_env_pixels) + 2 * self.border
- 
-         self.height_field_raw = np.zeros((self.tot_rows , self.tot_cols), dtype=np.int16)
--        if cfg.curriculum:
-+        if getattr(cfg, "evaluation_terrain", None):
-+            self.evaluation_terrain()
-+        elif cfg.curriculum:
+@@ -62,26 +62,27 @@ class Terrain:
              self.curiculum()
          elif cfg.selected:
              self.selected_terrain()
@@ -4394,55 +3865,6 @@ index b869a29..fdcfb9b 100644
                                                                                              self.cfg.slope_treshold)
 -    
 +
-+    def evaluation_terrain(self):
-+        """Create deterministic forward courses used by scripts/play.py."""
-+        terrain_name = self.cfg.evaluation_terrain
-+        step_height = float(self.cfg.evaluation_step_height)
-+        step_width = float(self.cfg.evaluation_step_width)
-+        num_steps = int(self.cfg.evaluation_num_steps)
-+        approach_length = float(self.cfg.evaluation_approach_length)
-+
-+        for k in range(self.cfg.num_sub_terrains):
-+            row, col = np.unravel_index(
-+                k, (self.cfg.num_rows, self.cfg.num_cols)
-+            )
-+            terrain = terrain_utils.SubTerrain(
-+                "evaluation_terrain",
-+
-+                width=self.length_per_env_pixels,
-+                length=self.width_per_env_pixels,
-+                vertical_scale=self.cfg.vertical_scale,
-+                horizontal_scale=self.cfg.horizontal_scale,
-+            )
-+            center_x = terrain.height_field_raw.shape[0] // 2
-+            start_x = center_x + int(round(approach_length / terrain.horizontal_scale))
-+            height_units = int(round(step_height / terrain.vertical_scale))
-+
-+            if terrain_name == "stairs_up":
-+                width_units = int(round(step_width / terrain.horizontal_scale))
-+                if width_units < 1 or num_steps < 1:
-+                    raise ValueError("Stair width and number of steps must be positive")
-+                for level in range(1, num_steps + 1):
-+                    level_start = start_x + (level - 1) * width_units
-+                    level_end = start_x + level * width_units
-+                    terrain.height_field_raw[level_start:level_end, :] = (
-+                        level * height_units
-+                    )
-+                terrain.height_field_raw[
-+                    start_x + num_steps * width_units:, :
-+                ] = num_steps * height_units
-+            elif terrain_name == "single_step_up":
-+                terrain.height_field_raw[start_x:, :] = height_units
-+            else:
-+                raise ValueError(f"Unknown evaluation terrain: {terrain_name}")
-+
-+            self.add_terrain_to_map(terrain, row, col)
-+
-+            self.env_origins[row, col] = [
-+                (row + 0.5) * self.env_length,
-+                (col + 0.5) * self.env_width,
-+                0.0,
-+            ]
 +
      def randomized_terrain(self):
          for k in range(self.cfg.num_sub_terrains):
@@ -4459,7 +3881,7 @@ index b869a29..fdcfb9b 100644
      def curiculum(self):
          for j in range(self.cfg.num_cols):
              for i in range(self.cfg.num_rows):
-@@ -94,7 +146,7 @@ class Terrain:
+@@ -94,7 +95,7 @@ class Terrain:
      def selected_terrain(self):
          terrain_type = self.cfg.terrain_kwargs.pop('type')
          for k in range(self.cfg.num_sub_terrains):
@@ -4468,7 +3890,7 @@ index b869a29..fdcfb9b 100644
              (i, j) = np.unravel_index(k, (self.cfg.num_rows, self.cfg.num_cols))
  
              terrain = terrain_utils.SubTerrain("terrain",
-@@ -105,7 +157,7 @@ class Terrain:
+@@ -105,7 +106,7 @@ class Terrain:
  
              eval(terrain_type)(terrain, **self.cfg.terrain_kwargs.terrain_kwargs)
              self.add_terrain_to_map(terrain, i, j)
@@ -4477,7 +3899,7 @@ index b869a29..fdcfb9b 100644
      def make_terrain(self, choice, difficulty):
          terrain = terrain_utils.SubTerrain(   "terrain",
                                  width=self.width_per_env_pixels,
-@@ -113,9 +165,10 @@ class Terrain:
+@@ -113,9 +114,10 @@ class Terrain:
                                  vertical_scale=self.cfg.vertical_scale,
                                  horizontal_scale=self.cfg.horizontal_scale)
          slope = difficulty * 0.4
@@ -4490,7 +3912,7 @@ index b869a29..fdcfb9b 100644
          stone_distance = 0.05 if difficulty==0 else 0.1
          gap_size = 1. * difficulty
          pit_depth = 1. * difficulty
-@@ -125,11 +178,11 @@ class Terrain:
+@@ -125,11 +127,11 @@ class Terrain:
              terrain_utils.pyramid_sloped_terrain(terrain, slope=slope, platform_size=3.)
          elif choice < self.proportions[1]:
              terrain_utils.pyramid_sloped_terrain(terrain, slope=slope, platform_size=3.)
@@ -4504,7 +3926,7 @@ index b869a29..fdcfb9b 100644
          elif choice < self.proportions[4]:
              num_rectangles = 20
              rectangle_min_size = 1.
-@@ -141,13 +194,13 @@ class Terrain:
+@@ -141,13 +143,13 @@ class Terrain:
              gap_terrain(terrain, gap_size=gap_size, platform_size=3.)
          else:
              pit_terrain(terrain, depth=pit_depth, platform_size=4.)
@@ -4520,7 +3942,7 @@ index b869a29..fdcfb9b 100644
          start_x = self.border + i * self.length_per_env_pixels
          end_x = self.border + (i + 1) * self.length_per_env_pixels
          start_y = self.border + j * self.width_per_env_pixels
-@@ -173,7 +226,7 @@ def gap_terrain(terrain, gap_size, platform_size=1.):
+@@ -173,7 +175,7 @@ def gap_terrain(terrain, gap_size, platform_size=1.):
      x2 = x1 + gap_size
      y1 = (terrain.width - platform_size) // 2
      y2 = y1 + gap_size

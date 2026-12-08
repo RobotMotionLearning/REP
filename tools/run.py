@@ -7,7 +7,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 ENTRIES = {'rep-train': 'train_joint_rep.py', 'calibrate': 'calibrate_joint_rep_score.py',
-           'train': 'train.py', 'play': 'play.py'}
+           'train': 'train.py'}
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
