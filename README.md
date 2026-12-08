@@ -1,71 +1,35 @@
 # REP: Random Expert Prediction for Quadruped Locomotion
 
-REP uses predictor–target feature error to score agreement with expert motion and supplies that score as an auxiliary reward for A1 locomotion training. This repository provides the REP code changes, 48 TROT expert recordings, target and predictor weights, and score calibration.
+REP is an auxiliary reward for **legged_gym**. Add the REP score to the environment's reward function and configure its reward coefficient.
 
-## How REP works
+## REP reward
 
-- **Input:** five consecutive frames, each containing 12 absolute joint positions and 12 joint velocities scaled by 0.05. The flattened input has 120 dimensions. Windows never cross recording boundaries.
-- **Networks:** target and predictor both use a `120 → 512 → 512 → 32` MLP with ELU hidden layers and a linear output. The target is randomly initialized and frozen; the predictor is trained on expert motion to match its features.
-- **Distance:** mean squared error between the predictor and target features.
-- **Calibration:** independently perturb selected joint features by ±0.1 for all combinations of one to four legs. The ideal expert distance is fixed at zero; perturbed median distances define the remaining anchors. Scores `[1, 0.5, 0, -0.5, -1]` are mapped by piecewise linear interpolation, with the final segment extended and clipped to `[-20, 1]`.
-- **Policy reward:** both networks remain frozen. The A1 configuration uses a REP reward coefficient of 0.5 with the environment's existing dt scaling. Histories are cleared on reset, and scoring starts after five valid frames.
+REP takes five consecutive frames of joint states. Each frame contains 12 absolute joint positions and 12 joint velocities scaled by 0.05, giving a 120-dimensional input.
 
-The official frameworks are downloaded separately at pinned commits. Only project changes are distributed as patches. HIMLoco and the Isaac Gym SDK are not bundled or required as source repositories; Isaac Gym Preview 4 must be installed separately from NVIDIA.
+The target and predictor are `120 → 512 → 512 → 32` MLPs with ELU hidden layers and linear outputs. The target is randomly initialized and frozen. The predictor is fitted to the target's features on expert motion. Their mean squared feature error is converted into the REP score using the supplied calibration.
 
-## Download dependencies manually
+Calibration maps the ideal expert distance and the median distances of one-to-four-leg perturbations to scores `[1, 0.5, 0, -0.5, -1]`. The mapping is piecewise linear, extends the final segment and clips the score to `[-20, 1]`.
 
-| Dependency | Official download | Version used by this release |
-| --- | --- | --- |
-| legged_gym | [leggedrobotics/legged_gym](https://github.com/leggedrobotics/legged_gym) | Commit [`8fa29acc6fd1910c3d9659eef6310bdd301cde0a`](https://github.com/leggedrobotics/legged_gym/commit/8fa29acc6fd1910c3d9659eef6310bdd301cde0a) |
-| rsl_rl | [leggedrobotics/rsl_rl](https://github.com/leggedrobotics/rsl_rl) | v1.0.2, commit [`2ad79cf0caa85b91721abfe358105f869a784121`](https://github.com/leggedrobotics/rsl_rl/commit/2ad79cf0caa85b91721abfe358105f869a784121) |
-| Isaac Gym | [NVIDIA Isaac Gym](https://developer.nvidia.com/isaac-gym) | Preview 4; download and install separately |
+## Add REP to legged_gym rewards
 
-Download the framework source directories yourself using the official links above and the specified commits. Place them under the REP repository root as shown below. If you download ZIP archives, extract and rename their top-level directories to these names:
+Use `_reward_joint_rep_score()` as a reward term in `legged_gym` and set its weight through `joint_rep_score` in the reward scales. The supplied configuration uses a weight of `0.5`; the environment's existing dt scaling applies.
 
-```text
-REP/
-  _deps/
-    legged_gym/
-    rsl_rl/
-  data/
-  models/
-  patches/
-  tools/
-```
+Load the matching frozen target, predictor and calibration. Reorder simulator joints into the model's joint order, keep a five-frame history for each environment, and clear that history on reset. Emit the REP score only after five valid frames are available.
 
-The exact source versions are also recorded in [upstream.lock.json](upstream.lock.json).
+## REP materials
 
-## Installation
+| Path | Content |
+| --- | --- |
+| `data/trot/` | 48 TROT expert recordings |
+| `models/rep/` | Target, predictor, score calibration and model-pair hashes |
+| `patches/legged_gym.patch` | REP reward implementation and supporting environment changes |
+| `patches/rsl_rl.patch` | Supporting framework changes from the source project |
+| `METHOD.md` | REP input layout, network and calibration details |
 
-Use Linux with an NVIDIA GPU, Python 3.8, PyTorch 1.13.1+cu117 and Isaac Gym Preview 4. After installing PyTorch and Isaac Gym in your environment and downloading the framework sources, run these commands yourself from the REP repository root:
+## Official dependencies
 
-```bash
-git -C _deps/legged_gym apply ../../patches/legged_gym.patch
-git -C _deps/rsl_rl apply ../../patches/rsl_rl.patch
-pip install -r requirements.txt
-pip install --no-deps -e _deps/rsl_rl
-pip install --no-deps -e _deps/legged_gym
-```
+- [legged_gym](https://github.com/leggedrobotics/legged_gym)
+- [rsl_rl](https://github.com/leggedrobotics/rsl_rl)
+- [Isaac Gym Preview 4](https://developer.nvidia.com/isaac-gym)
 
-Run all following commands from the REP repository root. `tools/run.py` uses your patched framework sources in `_deps` and the bundled REP models.
-
-## REP network training and calibration
-
-The bundled models can be used directly for PPO training. To train a new REP pair:
-
-```bash
-python tools/run.py rep-train --dataset-dir data/trot --output-dir outputs/my_rep --epochs 800 --batch-size 1024 --learning-rate 0.0005 --seed 1
-python tools/run.py calibrate --dataset-dir data/trot --model-dir outputs/my_rep --error 0.1 --seed 1
-```
-
-Existing weights and calibrations are never overwritten. For experiments, use a fresh output directory. To use a newly calibrated pair for PPO, explicitly change the three `joint_rep_*_path` fields in `_deps/legged_gym/legged_gym/envs/a1/a1_config.py` together. New calibration JSON files embed both network hashes; the supplied legacy calibration uses `models/rep/model_pair.json`.
-
-## Train an A1 policy with REP
-
-```bash
-python tools/run.py train --task a1 --headless --num_envs 4096 --seed 1 --max_iterations 10000
-```
-
-The default configuration uses the bundled REP models. PPO policy checkpoints are not included.
-
-REP data layout and calibration details are in [METHOD.md](METHOD.md). Artifact sources and component licenses are documented in [PROVENANCE.md](PROVENANCE.md) and [LICENSES.md](LICENSES.md).
+Dependency source versions are recorded in `upstream.lock.json`.
