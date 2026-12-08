@@ -4,6 +4,22 @@ This release contains the A1 REP training extensions, 48 TROT expert recordings,
 
 The official frameworks are downloaded separately at pinned commits. Only project changes are distributed as patches. HIMLoco and the Isaac Gym SDK are not bundled or required as source repositories; Isaac Gym Preview 4 must be installed separately from NVIDIA.
 
+## Official dependency downloads
+
+| Dependency | Official download | Version used by this release |
+| --- | --- | --- |
+| legged_gym | [leggedrobotics/legged_gym](https://github.com/leggedrobotics/legged_gym) | Commit [`8fa29acc6fd1910c3d9659eef6310bdd301cde0a`](https://github.com/leggedrobotics/legged_gym/commit/8fa29acc6fd1910c3d9659eef6310bdd301cde0a) |
+| rsl_rl | [leggedrobotics/rsl_rl](https://github.com/leggedrobotics/rsl_rl) | v1.0.2, commit [`2ad79cf0caa85b91721abfe358105f869a784121`](https://github.com/leggedrobotics/rsl_rl/commit/2ad79cf0caa85b91721abfe358105f869a784121) |
+| Isaac Gym | [NVIDIA Isaac Gym](https://developer.nvidia.com/isaac-gym) | Preview 4; download and install separately |
+
+You do not need to download `legged_gym` or `rsl_rl` manually. After installing Isaac Gym and the Python requirements below, run:
+
+```bash
+python tools/setup_dependencies.py
+```
+
+The script clones both official GitHub repositories into `_deps/legged_gym` and `_deps/rsl_rl`, checks out the exact commits above, applies this project's patches and installs the patched packages. Git must be installed and able to access GitHub. The complete version lock is in [upstream.lock.json](upstream.lock.json). Use these patched versions when running REP.
+
 ## Installation
 
 Use Linux with an NVIDIA GPU, Python 3.8, PyTorch 1.13.1+cu117 and Isaac Gym Preview 4. The validation environment and results are recorded in [VALIDATION.md](VALIDATION.md). Windows can prepare the release but cannot run this Isaac Gym simulation.
