@@ -1,10 +1,18 @@
 # REP: Random Expert Prediction for Quadruped Locomotion
 
-This release contains the A1 REP training extensions, 48 TROT expert recordings, and the frozen target, predictor and score-calibration models. PPO policy checkpoints and deployment code are not included.
+REP uses predictor–target feature error to score agreement with expert motion and supplies that score as an auxiliary reward for A1 locomotion training. This repository provides the REP code changes, 48 TROT expert recordings, target and predictor weights, and score calibration.
+
+## How REP works
+
+- **Input:** five consecutive frames, each containing 12 absolute joint positions and 12 joint velocities scaled by 0.05. The flattened input has 120 dimensions. Windows never cross recording boundaries.
+- **Networks:** target and predictor both use a `120 → 512 → 512 → 32` MLP with ELU hidden layers and a linear output. The target is randomly initialized and frozen; the predictor is trained on expert motion to match its features.
+- **Distance:** mean squared error between the predictor and target features.
+- **Calibration:** independently perturb selected joint features by ±0.1 for all combinations of one to four legs. The ideal expert distance is fixed at zero; perturbed median distances define the remaining anchors. Scores `[1, 0.5, 0, -0.5, -1]` are mapped by piecewise linear interpolation, with the final segment extended and clipped to `[-20, 1]`.
+- **Policy reward:** both networks remain frozen. The A1 configuration uses a REP reward coefficient of 0.5 with the environment's existing dt scaling. Histories are cleared on reset, and scoring starts after five valid frames.
 
 The official frameworks are downloaded separately at pinned commits. Only project changes are distributed as patches. HIMLoco and the Isaac Gym SDK are not bundled or required as source repositories; Isaac Gym Preview 4 must be installed separately from NVIDIA.
 
-## Official dependency downloads
+## Download dependencies manually
 
 | Dependency | Official download | Version used by this release |
 | --- | --- | --- |
@@ -12,31 +20,34 @@ The official frameworks are downloaded separately at pinned commits. Only projec
 | rsl_rl | [leggedrobotics/rsl_rl](https://github.com/leggedrobotics/rsl_rl) | v1.0.2, commit [`2ad79cf0caa85b91721abfe358105f869a784121`](https://github.com/leggedrobotics/rsl_rl/commit/2ad79cf0caa85b91721abfe358105f869a784121) |
 | Isaac Gym | [NVIDIA Isaac Gym](https://developer.nvidia.com/isaac-gym) | Preview 4; download and install separately |
 
-You do not need to download `legged_gym` or `rsl_rl` manually. After installing Isaac Gym and the Python requirements below, run:
+Download the framework source directories yourself using the official links above and the specified commits. Place them under the REP repository root as shown below. If you download ZIP archives, extract and rename their top-level directories to these names:
 
-```bash
-python tools/setup_dependencies.py
+```text
+REP/
+  _deps/
+    legged_gym/
+    rsl_rl/
+  data/
+  models/
+  patches/
+  tools/
 ```
 
-The script clones both official GitHub repositories into `_deps/legged_gym` and `_deps/rsl_rl`, checks out the exact commits above, applies this project's patches and installs the patched packages. Git must be installed and able to access GitHub. The complete version lock is in [upstream.lock.json](upstream.lock.json). Use these patched versions when running REP.
+The exact source versions are also recorded in [upstream.lock.json](upstream.lock.json).
 
 ## Installation
 
-Use Linux with an NVIDIA GPU, Python 3.8, PyTorch 1.13.1+cu117 and Isaac Gym Preview 4. The validation environment and results are recorded in [VALIDATION.md](VALIDATION.md). Windows can prepare the release but cannot run this Isaac Gym simulation.
+Use Linux with an NVIDIA GPU, Python 3.8, PyTorch 1.13.1+cu117 and Isaac Gym Preview 4. After installing PyTorch and Isaac Gym in your environment and downloading the framework sources, run these commands yourself from the REP repository root:
 
 ```bash
-conda create -n rep python=3.8 -y
-conda activate rep
-pip install torch==1.13.1+cu117 --extra-index-url https://download.pytorch.org/whl/cu117
-# Download Isaac Gym Preview 4 from NVIDIA, then install its Python package:
-pip install -e /path/to/isaacgym/python
+git -C _deps/legged_gym apply ../../patches/legged_gym.patch
+git -C _deps/rsl_rl apply ../../patches/rsl_rl.patch
 pip install -r requirements.txt
-export LD_LIBRARY_PATH="$CONDA_PREFIX/lib:${LD_LIBRARY_PATH:-}"
-python tools/setup_dependencies.py
-python tools/verify_release.py --check-models
+pip install --no-deps -e _deps/rsl_rl
+pip install --no-deps -e _deps/legged_gym
 ```
 
-Run all following commands from the release root. `tools/run.py` uses the prepared checkouts in `_deps` and the bundled REP models. It does not read another research project's source directory.
+Run all following commands from the REP repository root. `tools/run.py` uses your patched framework sources in `_deps` and the bundled REP models.
 
 ## REP network training and calibration
 
@@ -49,13 +60,12 @@ python tools/run.py calibrate --dataset-dir data/trot --model-dir outputs/my_rep
 
 Existing weights and calibrations are never overwritten. For experiments, use a fresh output directory. To use a newly calibrated pair for PPO, explicitly change the three `joint_rep_*_path` fields in `_deps/legged_gym/legged_gym/envs/a1/a1_config.py` together. New calibration JSON files embed both network hashes; the supplied legacy calibration uses `models/rep/model_pair.json`.
 
-## PPO training and resume
+## Train an A1 policy with REP
 
 ```bash
 python tools/run.py train --task a1 --headless --num_envs 4096 --seed 1 --max_iterations 10000
-python tools/run.py train --task a1 --headless --num_envs 4096 --seed 1 --resume --checkpoint-path /path/to/model_10000.pt --max_iterations 1000
 ```
 
-`--max_iterations` specifies additional iterations on resume. Checkpoints and the full run configuration are saved under `_deps/legged_gym/logs/rough_a1/`. Actor and critic dimensions are 270 and 238. Policy architecture and state-dict keys are preserved. The source early-stop condition (frequency 2.0–3.5 Hz and terrain level above 6.5, when those diagnostics exist) is preserved.
+The default configuration uses the bundled REP models. PPO policy checkpoints are not included.
 
-See [METHOD.md](METHOD.md), [PROVENANCE.md](PROVENANCE.md), [CHANGES.md](CHANGES.md) and [LICENSES.md](LICENSES.md) for method, sources, compatibility changes and retained licenses.
+REP data layout and calibration details are in [METHOD.md](METHOD.md). Artifact sources and component licenses are documented in [PROVENANCE.md](PROVENANCE.md) and [LICENSES.md](LICENSES.md).

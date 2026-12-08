@@ -16,7 +16,7 @@ def main():
     scripts = ROOT / '_deps' / 'legged_gym' / 'legged_gym' / 'scripts'
     script = scripts / ENTRIES[args.entry]
     if not script.is_file():
-        parser.error('Run python tools/setup_dependencies.py first')
+        parser.error('Download the official dependencies into _deps and apply the REP patches as described in README.md')
     os.environ['REP_ROOT'] = str(ROOT)
     sys.path[:0] = [str(scripts), str(ROOT / '_deps' / 'legged_gym'), str(ROOT / '_deps' / 'rsl_rl')]
     sys.argv = [str(script)] + remaining
